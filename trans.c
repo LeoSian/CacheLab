@@ -22,6 +22,57 @@ int is_transpose(int M, int N, int A[N][M], int B[M][N]);
 char transpose_submit_desc[] = "Transpose submission";
 void transpose_submit(int M, int N, int A[N][M], int B[M][N])
 {
+    /* Eight ints fit in one cache line. */
+    int v[8];
+    if ((M == 32 && N == 32) || (M == 64 && N == 64)) {
+        for (int row = 0; row < N; row += 8) {
+            for (int col = 0; col < M; col += 8) {
+                if (M == 32) {
+                    for (int i = row; i < row + 8; ++i) {
+                        for (int k = 0; k < 8; ++k)
+                            v[k] = A[i][col + k];
+                        for (int k = 0; k < 8; ++k)
+                            B[col + k][i] = v[k];
+                    }
+                    continue;
+                }
+
+                /* Stage the top-right quadrant in B's top-right quadrant. */
+                for (int i = row; i < row + 4; ++i) {
+                    for (int k = 0; k < 8; ++k)
+                        v[k] = A[i][col + k];
+                    for (int k = 0; k < 4; ++k) {
+                        B[col + k][i] = v[k];
+                        B[col + k][i + 4] = v[k + 4];
+                    }
+                }
+                /* Finish each upper B line before touching its conflicting partner. */
+                for (int k = 0; k < 4; ++k) {
+                    for (int t = 0; t < 4; ++t)
+                        v[t] = A[row + 4 + t][col + k];
+                    for (int t = 0; t < 4; ++t)
+                        v[4 + t] = B[col + k][row + 4 + t];
+                    for (int t = 0; t < 4; ++t)
+                        B[col + k][row + 4 + t] = v[t];
+                    for (int t = 0; t < 4; ++t)
+                        B[col + k + 4][row + t] = v[4 + t];
+                }
+                for (int i = row + 4; i < row + 8; ++i) {
+                    for (int k = 4; k < 8; ++k)
+                        v[k] = A[i][col + k];
+                    for (int k = 4; k < 8; ++k)
+                        B[col + k][i] = v[k];
+                }
+            }
+        }
+        return;
+    }
+
+    for (int row = 0; row < N; row += 17)
+        for (int col = 0; col < M; col += 17)
+            for (int i = row; i < N && i < row + 17; ++i)
+                for (int j = col; j < M && j < col + 17; ++j)
+                    B[j][i] = A[i][j];
 }
 
 /*
